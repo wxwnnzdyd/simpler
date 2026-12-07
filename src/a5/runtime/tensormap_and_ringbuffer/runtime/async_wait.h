@@ -47,11 +47,69 @@ struct CompletionCondition {
 
     CompletionPollResult test() const;
     void retire();
+    // Two conditions share one completion resource. The resource key is
+    // backend-specific; CCU events are never merged because polling them
+    // clears the event.
+    bool same_group(const CompletionCondition &other) const;
+
+    // This condition's target is at least as late as `other`'s on the same
+    // resource. URMA compares both the CQE and WQ watermarks; RDMA compares
+    // the CQ head; SDMA compares the post-done id; COUNTER compares the count.
+    bool covers(const CompletionCondition &other) const;
+
+    // Replace this condition's target with a later one from the same resource.
+    // The resource key fields stay untouched because same_group() already
+    // matched them.
+    void take_later_target(const CompletionCondition &later);
 };
 
 struct TmrPollEnv {
     pto2::rdma_backend::LogFailedCqe on_cqe_error;
 };
+
+inline bool CompletionCondition::same_group(const CompletionCondition &other) const {
+    if (completion_type != other.completion_type) return false;
+    switch (completion_type) {
+    case COMPLETION_TYPE_URMA_EVENT_HANDLE:
+    case COMPLETION_TYPE_RDMA_EVENT_HANDLE:
+        return backend_cookie == other.backend_cookie && (addr >> 32) == (other.addr >> 32);
+    case COMPLETION_TYPE_SDMA_EVENT_RECORD:
+    case COMPLETION_TYPE_COUNTER:
+        return addr == other.addr;
+    default:
+        return false;
+    }
+}
+
+inline bool CompletionCondition::covers(const CompletionCondition &other) const {
+    if (completion_type != other.completion_type) return false;
+    switch (completion_type) {
+    case COMPLETION_TYPE_URMA_EVENT_HANDLE: {
+        const uint32_t bb = static_cast<uint32_t>(addr);
+        const uint32_t other_bb = static_cast<uint32_t>(other.addr);
+        return simpler::comm::async::urma::has_reached(expected_value, other.expected_value) &&
+               simpler::comm::async::urma::has_reached(bb, other_bb);
+    }
+    case COMPLETION_TYPE_RDMA_EVENT_HANDLE: {
+        const uint32_t head = static_cast<uint32_t>(addr);
+        const uint32_t other_head = static_cast<uint32_t>(other.addr);
+        return simpler::comm::async::rdma::has_reached(head, other_head);
+    }
+    case COMPLETION_TYPE_SDMA_EVENT_RECORD:
+        return backend_cookie >= other.backend_cookie;
+    case COMPLETION_TYPE_COUNTER:
+        return expected_value >= other.expected_value;
+    default:
+        return false;
+    }
+}
+
+inline void CompletionCondition::take_later_target(const CompletionCondition &later) {
+    addr = later.addr;
+    expected_value = later.expected_value;
+    backend_cookie = later.backend_cookie;
+    counter_addr = later.counter_addr;
+}
 
 inline CompletionPollResult CompletionCondition::test() const {
     if (satisfied) {
@@ -262,6 +320,49 @@ struct AsyncWaitList {
         AsyncWaitEntry &entry, uint64_t addr, uint64_t backend_cookie, uint32_t expected_value, AsyncEngine engine,
         int32_t completion_type, int32_t &error_code
     ) {
+        CompletionCondition incoming;
+        incoming.engine = engine;
+        incoming.completion_type = completion_type;
+        incoming.satisfied = false;
+        incoming.retired = false;
+        incoming.addr = addr;
+        incoming.backend_cookie = backend_cookie;
+        incoming.counter_addr = completion_type == COMPLETION_TYPE_COUNTER ?
+                                    reinterpret_cast<volatile uint32_t *>(static_cast<uintptr_t>(addr)) :
+                                    nullptr;
+        incoming.expected_value = expected_value;
+
+        // Merge only the backends whose poll is expensive enough to pay for
+        // the append-time scan. COUNTER/SDMA complete with one load+compare,
+        // so merging them costs more than it saves.
+        const bool mergeable = completion_type == COMPLETION_TYPE_URMA_EVENT_HANDLE ||
+                               completion_type == COMPLETION_TYPE_RDMA_EVENT_HANDLE;
+        if (mergeable) {
+            for (int32_t i = 0; i < entry.condition_count; ++i) {
+                CompletionCondition &existing = entry.conditions[i];
+                if (!existing.same_group(incoming)) continue;
+
+                if (existing.covers(incoming)) {
+                    // The existing target already covers this request. It
+                    // needs no slot: when the existing condition retires, this
+                    // request is known complete.
+                    return true;
+                }
+                if (incoming.covers(existing)) {
+                    if (!existing.satisfied) {
+                        // Fold the later target into the pending slot.
+                        existing.take_later_target(incoming);
+                        return true;
+                    }
+                    // The slot already retired. Do not resurrect it; keep
+                    // scanning in case another slot for this resource is
+                    // still pending, otherwise append a new one.
+                    continue;
+                }
+                // Incomparable watermarks on the same resource: do not merge.
+            }
+        }
+
         if (entry.condition_count >= MAX_COMPLETIONS_PER_TASK) {
             error_code = SIMPLER_ERROR_ASYNC_REGISTRATION_FAILED;
             return false;
