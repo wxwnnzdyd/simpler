@@ -538,7 +538,7 @@ INSTANTIATE_TEST_SUITE_P(ConditionOrder, A5MultiJettyCompletionTest, ::testing::
 // Append-time merging: same-resource URMA/RDMA conditions share one slot
 // =============================================================================
 
-TEST(A5UrmaCompletionMerge, CounterAppendDoesNotMerge) {
+TEST(A5UrmaCompletionMerge, CounterAppendFoldsLaterTarget) {
     auto waits = std::make_unique<AsyncWaitList>();
     auto &entry = waits->entries[0];
     int32_t error = SIMPLER_ERROR_NONE;
@@ -548,11 +548,26 @@ TEST(A5UrmaCompletionMerge, CounterAppendDoesNotMerge) {
         );
     }
     EXPECT_EQ(error, SIMPLER_ERROR_NONE);
+    ASSERT_EQ(entry.condition_count, 1);
+    EXPECT_EQ(entry.conditions[0].expected_value, 3u);
+    EXPECT_EQ(entry.waiting_completion_count, 1);
+}
+
+TEST(A5UrmaCompletionMerge, CounterDifferentAddressesDoNotMerge) {
+    auto waits = std::make_unique<AsyncWaitList>();
+    auto &entry = waits->entries[0];
+    int32_t error = SIMPLER_ERROR_NONE;
+    for (uint32_t i = 0; i < 3; ++i) {
+        ASSERT_TRUE(waits->append_condition_locked(
+            entry, 0x1000 + i * 16, 0, i + 1, ASYNC_ENGINE_SDMA, COMPLETION_TYPE_COUNTER, error
+        ));
+    }
+    EXPECT_EQ(error, SIMPLER_ERROR_NONE);
     EXPECT_EQ(entry.condition_count, 3);
     EXPECT_EQ(entry.waiting_completion_count, 3);
 }
 
-TEST(A5UrmaCompletionMerge, SdmaAppendDoesNotMerge) {
+TEST(A5UrmaCompletionMerge, SdmaAppendFoldsLaterPostId) {
     auto waits = std::make_unique<AsyncWaitList>();
     auto &entry = waits->entries[0];
     int32_t error = SIMPLER_ERROR_NONE;
@@ -562,8 +577,9 @@ TEST(A5UrmaCompletionMerge, SdmaAppendDoesNotMerge) {
         ));
     }
     EXPECT_EQ(error, SIMPLER_ERROR_NONE);
-    EXPECT_EQ(entry.condition_count, 3);
-    EXPECT_EQ(entry.waiting_completion_count, 3);
+    ASSERT_EQ(entry.condition_count, 1);
+    EXPECT_EQ(entry.conditions[0].backend_cookie, 102u);
+    EXPECT_EQ(entry.waiting_completion_count, 1);
 }
 
 TEST(A5UrmaCompletionMerge, UrmaAppendFoldsLaterTarget) {
