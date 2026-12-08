@@ -320,6 +320,34 @@ struct AsyncWaitList {
         AsyncWaitEntry &entry, uint64_t addr, uint64_t backend_cookie, uint32_t expected_value, AsyncEngine engine,
         int32_t completion_type, int32_t &error_code
     ) {
+        // Merge only the backends whose poll is expensive enough to pay for
+        // the append-time scan. COUNTER/SDMA complete with one load+compare,
+        // so merging them costs more than it saves.
+        const bool mergeable = completion_type == COMPLETION_TYPE_URMA_EVENT_HANDLE ||
+                               completion_type == COMPLETION_TYPE_RDMA_EVENT_HANDLE;
+
+        // Fast path: COUNTER/SDMA never merge. Keep their append identical to
+        // the baseline so a one-load backend pays no scan or temporary.
+        if (!mergeable) {
+            if (entry.condition_count >= MAX_COMPLETIONS_PER_TASK) {
+                error_code = SIMPLER_ERROR_ASYNC_REGISTRATION_FAILED;
+                return false;
+            }
+            CompletionCondition &cond = entry.conditions[entry.condition_count++];
+            cond.engine = engine;
+            cond.completion_type = completion_type;
+            cond.satisfied = false;
+            cond.retired = false;
+            cond.addr = addr;
+            cond.backend_cookie = backend_cookie;
+            cond.counter_addr = completion_type == COMPLETION_TYPE_COUNTER ?
+                                    reinterpret_cast<volatile uint32_t *>(static_cast<uintptr_t>(addr)) :
+                                    nullptr;
+            cond.expected_value = expected_value;
+            entry.waiting_completion_count++;
+            return true;
+        }
+
         CompletionCondition incoming;
         incoming.engine = engine;
         incoming.completion_type = completion_type;
@@ -327,40 +355,31 @@ struct AsyncWaitList {
         incoming.retired = false;
         incoming.addr = addr;
         incoming.backend_cookie = backend_cookie;
-        incoming.counter_addr = completion_type == COMPLETION_TYPE_COUNTER ?
-                                    reinterpret_cast<volatile uint32_t *>(static_cast<uintptr_t>(addr)) :
-                                    nullptr;
+        incoming.counter_addr = nullptr;
         incoming.expected_value = expected_value;
 
-        // Merge only the backends whose poll is expensive enough to pay for
-        // the append-time scan. COUNTER/SDMA complete with one load+compare,
-        // so merging them costs more than it saves.
-        const bool mergeable = completion_type == COMPLETION_TYPE_URMA_EVENT_HANDLE ||
-                               completion_type == COMPLETION_TYPE_RDMA_EVENT_HANDLE;
-        if (mergeable) {
-            for (int32_t i = 0; i < entry.condition_count; ++i) {
-                CompletionCondition &existing = entry.conditions[i];
-                if (!existing.same_group(incoming)) continue;
+        for (int32_t i = 0; i < entry.condition_count; ++i) {
+            CompletionCondition &existing = entry.conditions[i];
+            if (!existing.same_group(incoming)) continue;
 
-                if (existing.covers(incoming)) {
-                    // The existing target already covers this request. It
-                    // needs no slot: when the existing condition retires, this
-                    // request is known complete.
+            if (existing.covers(incoming)) {
+                // The existing target already covers this request. It needs
+                // no slot: when the existing condition retires, this request
+                // is known complete.
+                return true;
+            }
+            if (incoming.covers(existing)) {
+                if (!existing.satisfied) {
+                    // Fold the later target into the pending slot.
+                    existing.take_later_target(incoming);
                     return true;
                 }
-                if (incoming.covers(existing)) {
-                    if (!existing.satisfied) {
-                        // Fold the later target into the pending slot.
-                        existing.take_later_target(incoming);
-                        return true;
-                    }
-                    // The slot already retired. Do not resurrect it; keep
-                    // scanning in case another slot for this resource is
-                    // still pending, otherwise append a new one.
-                    continue;
-                }
-                // Incomparable watermarks on the same resource: do not merge.
+                // The slot already retired. Do not resurrect it; keep
+                // scanning in case another slot for this resource is still
+                // pending, otherwise append a new one.
+                continue;
             }
+            // Incomparable watermarks on the same resource: do not merge.
         }
 
         if (entry.condition_count >= MAX_COMPLETIONS_PER_TASK) {
