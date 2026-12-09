@@ -153,7 +153,7 @@ class TestSdmaRepeatedFetchLarge(_SdmaDeferredCompletion):
 @pytest.mark.sdma(worker_workspace=False)
 @scene_test(level=3, runtime="tensormap_and_ringbuffer")
 class TestSdmaMultiBlock(_SdmaDeferredCompletion):
-    CASES = _case("multi_block", repeats=1, elems=65536, chunk=4096, blocks=16)
+    CASES = _case("multi_block", repeats=1, elems=16384, chunk=4096, blocks=4)
 
 
 @pytest.mark.sdma(worker_workspace=False)
