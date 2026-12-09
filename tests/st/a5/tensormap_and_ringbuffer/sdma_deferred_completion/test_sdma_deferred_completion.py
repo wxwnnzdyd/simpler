@@ -55,7 +55,7 @@ def sdma_deferred_completion_orch_fn(orch, callables, task_args, config):
             args.add_scalar(elem_count)
             args.add_scalar(int(task_args.repeats))
             args.add_scalar(int(task_args.chunk))
-            args.add_scalar(int(task_args.tasks))
+            args.add_scalar(int(task_args.blocks))
             args.add_scalar(int(task_args.lanes))
             orch.submit_next_level(callables.sdma_deferred_completion, args, config, worker=rank)
 
@@ -79,7 +79,7 @@ class _SdmaDeferredCompletion(SceneTestCase):
                         "func_id": 0,
                         "source": "kernels/aiv/kernel_sdma_tget_async.cpp",
                         "core_type": "aiv",
-                        "signature": [D.IN, D.OUT, D.SCALAR] + [D.SCALAR] * 5,
+                        "signature": [D.IN, D.OUT, D.SCALAR] + [D.SCALAR] * 6,
                     },
                     {
                         "func_id": 1,
@@ -107,7 +107,7 @@ class _SdmaDeferredCompletion(SceneTestCase):
                 Scalar("repeats", params["repeats"]),
                 Scalar("elems", count),
                 Scalar("chunk", params["chunk"]),
-                Scalar("tasks", params["tasks"]),
+                Scalar("blocks", params["blocks"]),
                 Scalar("lanes", params["lanes"]),
             ]
         )
@@ -120,14 +120,14 @@ class _SdmaDeferredCompletion(SceneTestCase):
             getattr(args, f"result_{rank}").copy_(expected + 1.0)
 
 
-def _case(name, repeats, elems, chunk, tasks=1, lanes=1, manual=True):
+def _case(name, repeats, elems, chunk, blocks=1, lanes=1, manual=True):
     return [
         {
             "name": name,
             "platforms": ["a5"],
             "manual": manual,
             "config": {"device_count": NRANKS, "num_sub_workers": 0},
-            "params": {"repeats": repeats, "elems": elems, "chunk": chunk, "tasks": tasks, "lanes": lanes},
+            "params": {"repeats": repeats, "elems": elems, "chunk": chunk, "blocks": blocks, "lanes": lanes},
         }
     ]
 
@@ -152,8 +152,8 @@ class TestSdmaRepeatedFetchLarge(_SdmaDeferredCompletion):
 
 @pytest.mark.sdma(worker_workspace=False)
 @scene_test(level=3, runtime="tensormap_and_ringbuffer")
-class TestSdmaMultiTask(_SdmaDeferredCompletion):
-    CASES = _case("multi_task", repeats=1, elems=65536, chunk=4096, tasks=16)
+class TestSdmaMultiBlock(_SdmaDeferredCompletion):
+    CASES = _case("multi_block", repeats=1, elems=65536, chunk=4096, blocks=16)
 
 
 @pytest.mark.sdma(worker_workspace=False)

@@ -38,46 +38,33 @@ __attribute__((visibility("default"))) void sdma_deferred_completion_orchestrati
     const uint32_t elems = orch_args.scalar<uint32_t>(1);
     const uint32_t repeats = orch_args.scalar<uint32_t>(2);
     const uint32_t chunk = orch_args.scalar<uint32_t>(3);
-    const uint32_t tasks = orch_args.scalar<uint32_t>(4);
+    const uint32_t blocks = orch_args.scalar<uint32_t>(4);
     const uint32_t lanes = orch_args.scalar<uint32_t>(5);
 
-    auto submit_transfer = [lanes](CoreTaskArgs &args) {
+    auto submit_transfer = [lanes, blocks](CoreTaskArgs &args) {
         if (lanes >= 2) {
             MixedKernels mix;
             mix.aiv0_kernel_id = 0;
             mix.aiv1_kernel_id = 0;
             return rt_submit_task(mix, args);
         }
+        if (blocks > 1) {
+            args.launch_spec.set_block_num(static_cast<int16_t>(blocks));
+        }
         return rt_submit_aiv_task(0, args);
     };
 
-    if (tasks > 1) {
-        // One producer task per post: each task owns a single condition, so the
-        // per-task fold does not apply. This is the cross-task control.
-        for (uint32_t task = 0; task < tasks; ++task) {
-            CoreTaskArgs producer;
-            producer.add_input(input);
-            producer.add_output(out);
-            producer.add_scalar(comm_ctx);
-            producer.add_scalar(chunk);
-            producer.add_scalar(1);
-            producer.add_scalar(chunk);
-            producer.add_scalar(task * chunk);
-            producer.add_scalar(1);
-            rt_submit_aiv_task(0, producer);
-        }
-    } else {
-        CoreTaskArgs producer;
-        producer.add_input(input);
-        producer.add_output(out);
-        producer.add_scalar(comm_ctx);
-        producer.add_scalar(elems);
-        producer.add_scalar(repeats);
-        producer.add_scalar(chunk);
-        producer.add_scalar(0);
-        producer.add_scalar(lanes);
-        submit_transfer(producer);
-    }
+    CoreTaskArgs producer;
+    producer.add_input(input);
+    producer.add_output(out);
+    producer.add_scalar(comm_ctx);
+    producer.add_scalar(elems);
+    producer.add_scalar(repeats);
+    producer.add_scalar(chunk);
+    producer.add_scalar(0);
+    producer.add_scalar(lanes);
+    producer.add_scalar(blocks);
+    submit_transfer(producer);
 
     CoreTaskArgs consumer;
     consumer.add_input(out);

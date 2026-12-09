@@ -50,6 +50,7 @@ extern "C" __aicore__ __attribute__((always_inline)) void kernel_entry(__gm__ in
     const uint32_t chunk = static_cast<uint32_t>(args[5]);
     const uint32_t offset = static_cast<uint32_t>(args[6]);
     const uint32_t lanes = static_cast<uint32_t>(args[7]);
+    const uint32_t blocks = static_cast<uint32_t>(args[8]);
     AsyncCtx ctx = get_async_ctx(args);
     if (!async_ctx_is_deferred(ctx) || comm == nullptr || comm->rankNum != 2 || comm->rankId >= 2 ||
         comm_workspace<CommWorkspaceKind::SDMA>(*comm).addr == 0 || elems == 0 || repeats == 0 || chunk == 0 ||
@@ -65,7 +66,8 @@ extern "C" __aicore__ __attribute__((always_inline)) void kernel_entry(__gm__ in
     auto *out = tensor_data(out_tensor);
     auto *workspace = reinterpret_cast<__gm__ uint8_t *>(comm_workspace<CommWorkspaceKind::SDMA>(*comm).addr);
     const uint32_t lane = lanes >= 2 ? static_cast<uint32_t>(get_sub_block_id(args)) : 0;
-    const uint32_t base = offset + lane * repeats * chunk;
+    const uint32_t base =
+        blocks > 1 ? static_cast<uint32_t>(get_block_idx(args)) * repeats * chunk : offset + lane * repeats * chunk;
 
     using Scratch = pto::Tile<pto::TileType::Vec, uint8_t, 1, SDMA_SCRATCH_ALIGNMENT>;
     Scratch scratch;
