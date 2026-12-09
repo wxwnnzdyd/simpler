@@ -51,7 +51,7 @@ def sdma_deferred_completion_orch_fn(orch, callables, task_args, config):
             args.add_tensor(
                 _rehosted_ref_for(task_args, getattr(task_args, f"result_{rank}")), TensorArgType.OUTPUT_EXISTING
             )
-            args.add_scalar(domain.device_context(rank, workspace_engines=("sdma",)))
+            args.add_scalar(handle.device_context(rank, workspace_engines=("sdma",)))
             args.add_scalar(elem_count)
             args.add_scalar(int(task_args.repeats))
             args.add_scalar(int(task_args.chunk))
