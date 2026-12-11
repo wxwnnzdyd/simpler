@@ -187,8 +187,14 @@ struct AsyncWaitList {
     // Diagnostic: counts every FIN-side try_push that hit a full mailbox.
     // Expected to stay zero on real workloads (ring is 4096 entries); a
     // non-zero value means consumers are too slow or the ring is undersized.
-    // Read by scheduler shutdown / l2 perf summary; not on the hot path.
+    // Read by the scheduler shutdown / l2 perf summary; not on the hot path.
     std::atomic<uint64_t> mpsc_skipped_count{0};
+
+    // When false, append_condition_locked stores every condition verbatim,
+    // matching the pre-merge runtime. AICPU latches this from
+    // Runtime::dev.merge_async_conditions before dispatch starts; the opt-out
+    // exists only so one binary can measure both paths in the same session.
+    bool merge_conditions{true};
 
     void reset_for_reuse() {
         busy.store(0, std::memory_order_relaxed);
@@ -332,28 +338,30 @@ struct AsyncWaitList {
                                     nullptr;
         incoming.expected_value = expected_value;
 
-        for (int32_t i = 0; i < entry.condition_count; ++i) {
-            CompletionCondition &existing = entry.conditions[i];
-            if (!existing.same_group(incoming)) continue;
+        if (merge_conditions) {
+            for (int32_t i = 0; i < entry.condition_count; ++i) {
+                CompletionCondition &existing = entry.conditions[i];
+                if (!existing.same_group(incoming)) continue;
 
-            if (existing.covers(incoming)) {
-                // The existing target already covers this request. It needs
-                // no slot: when the existing condition retires, this request
-                // is known complete.
-                return true;
-            }
-            if (incoming.covers(existing)) {
-                if (!existing.satisfied) {
-                    // Fold the later target into the pending slot.
-                    existing.take_later_target(incoming);
+                if (existing.covers(incoming)) {
+                    // The existing target already covers this request. It needs
+                    // no slot: when the existing condition retires, this request
+                    // is known complete.
                     return true;
                 }
-                // The slot already retired. Do not resurrect it; keep
-                // scanning in case another slot for this resource is still
-                // pending, otherwise append a new one.
-                continue;
+                if (incoming.covers(existing)) {
+                    if (!existing.satisfied) {
+                        // Fold the later target into the pending slot.
+                        existing.take_later_target(incoming);
+                        return true;
+                    }
+                    // The slot already retired. Do not resurrect it; keep
+                    // scanning in case another slot for this resource is still
+                    // pending, otherwise append a new one.
+                    continue;
+                }
+                // Incomparable watermarks on the same resource: do not merge.
             }
-            // Incomparable watermarks on the same resource: do not merge.
         }
 
         if (entry.condition_count >= MAX_COMPLETIONS_PER_TASK) {

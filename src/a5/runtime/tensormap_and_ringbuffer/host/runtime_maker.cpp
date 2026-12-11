@@ -645,8 +645,15 @@ static void apply_orch_sched_env_flags(Runtime *runtime) {
     const char *serial_env = std::getenv("SIMPLER_TMR_SERIAL_ORCH_SCHED_ENABLE");
     runtime->dev.serial_orch_sched =
         serial_env && (serial_env[0] == '1' || serial_env[0] == 't' || serial_env[0] == 'T');
+    // Merge is on by default. The opt-out keeps the unmerged append path
+    // available so one binary can measure both paths in the same run session.
+    const char *merge_env = std::getenv("SIMPLER_TMR_MERGE_ASYNC_CONDITIONS");
+    runtime->dev.merge_async_conditions =
+        !(merge_env != nullptr && (merge_env[0] == '0' || merge_env[0] == 'f' || merge_env[0] == 'F'));
     LOG_INFO(
-        "Serial orchestrator-to-scheduler start gate: %s", runtime->dev.serial_orch_sched ? "enabled" : "disabled"
+        "Serial orchestrator-to-scheduler start gate: %s; deferred completion merge: %s",
+        runtime->dev.serial_orch_sched ? "enabled" : "disabled",
+        runtime->dev.merge_async_conditions ? "enabled" : "disabled"
     );
 }
 

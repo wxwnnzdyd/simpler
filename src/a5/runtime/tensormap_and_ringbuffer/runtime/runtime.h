@@ -203,6 +203,12 @@ struct alignas(64) DeviceRuntimeLaunchDesc {
     // Controlled via SIMPLER_TMR_SERIAL_ORCH_SCHED_ENABLE environment variable.
     bool serial_orch_sched;
 
+    // Merge deferred completion conditions that name the same completion
+    // resource, keeping only the latest target per resource. On by default.
+    // SIMPLER_TMR_MERGE_ASYNC_CONDITIONS=0 restores the unmerged append path
+    // so one binary can measure both paths in the same run session.
+    bool merge_async_conditions;
+
     void *gm_sm_ptr_;  // GM pointer to shared memory (device)
 
     // Prebuilt-arena fast path (trb only). Set by the host before rtMemcpy'ing
@@ -238,6 +244,12 @@ struct alignas(64) DeviceRuntimeLaunchDesc {
 };
 
 inline constexpr size_t RUNTIME_LAUNCH_DESCRIPTOR_BYTES = offsetof(DeviceRuntimeLaunchDesc, orch_args_storage_);
+
+static_assert(
+    offsetof(DeviceRuntimeLaunchDesc, merge_async_conditions) ==
+        offsetof(DeviceRuntimeLaunchDesc, serial_orch_sched) + 1,
+    "merge_async_conditions must use the padding after serial_orch_sched so the descriptor layout stays unchanged"
+);
 
 // =============================================================================
 // Runtime Class
