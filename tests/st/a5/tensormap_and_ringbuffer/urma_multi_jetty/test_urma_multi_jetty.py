@@ -12,6 +12,7 @@
 import json
 import statistics
 import sys
+from pathlib import Path
 
 import torch
 from simpler.comm_domain import UrmaConfig
@@ -208,6 +209,13 @@ class _UrmaMultiJetty(SceneTestCase):
                         f"head_delta={int(queue[7]) - int(queue[3])} posted_bb={posted_bb}",
                         file=sys.stderr,
                     )
+                    with Path("/tmp/urma_depth_probe.txt").open("a") as probe:
+                        probe.write(
+                            f"URMA_DEPTH_PROBE jetties={jetties} slots={slots} repeats={params['repeats']} "
+                            f"requested_sq_depth={params.get('sq_depth', 0)} row={row} "
+                            f"sq_depth={int(queue[1])} cq_depth={int(queue[2])} "
+                            f"head_delta={int(queue[7]) - int(queue[3])} posted_bb={posted_bb}\n"
+                        )
                     assert int(queue[11]) == required, "event targets do not match actual queue use"
                     assert int(queue[9]) == int(queue[7]) and int(queue[10]) == int(queue[8])
                     assert int(tails[jetty, 0]) == int(queue[7]), "consumer released before the SQ target"
