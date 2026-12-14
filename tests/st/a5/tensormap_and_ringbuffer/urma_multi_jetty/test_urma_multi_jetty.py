@@ -11,6 +11,7 @@
 
 import json
 import statistics
+import sys
 
 import torch
 from simpler.comm_domain import UrmaConfig
@@ -199,6 +200,13 @@ class _UrmaMultiJetty(SceneTestCase):
                     posted_cqe = (int(queue[8]) - int(queue[5])) & COUNTER_MASK
                     assert posted_bb == posted_cqe == required, (
                         f"queue {row}: expected {required}, got {queue.tolist()}"
+                    )
+                    print(
+                        f"URMA_DEPTH_PROBE jetties={jetties} slots={slots} repeats={params['repeats']} "
+                        f"requested_sq_depth={params.get('sq_depth', 0)} row={row} "
+                        f"sq_depth={int(queue[1])} cq_depth={int(queue[2])} "
+                        f"head_delta={int(queue[7]) - int(queue[3])} posted_bb={posted_bb}",
+                        file=sys.stderr,
                     )
                     assert int(queue[11]) == required, "event targets do not match actual queue use"
                     assert int(queue[9]) == int(queue[7]) and int(queue[10]) == int(queue[8])
