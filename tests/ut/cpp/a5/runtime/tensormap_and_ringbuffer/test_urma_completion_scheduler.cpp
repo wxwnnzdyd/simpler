@@ -693,6 +693,24 @@ TEST(A5UrmaCompletionMerge, UrmaAppendKeepsInconsistentPairSeparate) {
     EXPECT_EQ(entry.conditions[1].expected_value, 2u);
 }
 
+TEST(A5UrmaCompletionMerge, SdmaAppendOverflowsWithoutMerge) {
+    auto waits = std::make_unique<AsyncWaitList>();
+    waits->merge_conditions = false;
+    auto &entry = waits->entries[0];
+    int32_t error = SIMPLER_ERROR_NONE;
+    for (uint32_t i = 0; i < static_cast<uint32_t>(MAX_COMPLETIONS_PER_TASK); ++i) {
+        ASSERT_TRUE(waits->append_condition_locked(
+            entry, 0x2000, i + 1, 0, ASYNC_ENGINE_SDMA, COMPLETION_TYPE_SDMA_EVENT_RECORD, error
+        ));
+    }
+    EXPECT_FALSE(waits->append_condition_locked(
+        entry, 0x2000, static_cast<uint64_t>(MAX_COMPLETIONS_PER_TASK) + 1u, 0, ASYNC_ENGINE_SDMA,
+        COMPLETION_TYPE_SDMA_EVENT_RECORD, error
+    ));
+    EXPECT_EQ(error, SIMPLER_ERROR_ASYNC_REGISTRATION_FAILED);
+    EXPECT_EQ(entry.condition_count, MAX_COMPLETIONS_PER_TASK);
+}
+
 TEST(A5UrmaCompletionMerge, SdmaAppendFoldsTwoPostDoneStreams) {
     auto waits = std::make_unique<AsyncWaitList>();
     auto &entry = waits->entries[0];
