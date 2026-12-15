@@ -957,7 +957,7 @@ TEST_P(A5UrmaChunkedSubmission, FoldKeepsInconsistentBbCqeTarget) {
     entry.slot_state = &producer;
     entry.task_token = ctx.task_token;
     entry.normal_done = true;
-    const uint64_t row = first_row();
+    constexpr uint64_t row = 6;
     const uint64_t workspace_addr = reinterpret_cast<uint64_t>(workspace());
     int32_t error = SIMPLER_ERROR_NONE;
     // One CQE can advance only one BB, so (bb=2, cqe=1) is inconsistent.
@@ -969,8 +969,8 @@ TEST_P(A5UrmaChunkedSubmission, FoldKeepsInconsistentBbCqeTarget) {
         entry, (row << 32) | 2u, workspace_addr, 2, ASYNC_ENGINE_URMA, COMPLETION_TYPE_URMA_EVENT_HANDLE, error
     ));
     ASSERT_EQ(entry.condition_count, 2);
-    UrmaQueueFixtureStorage<16>::set_cqe(first_row(), 0, true, 0, 0, 0);
-    UrmaQueueFixtureStorage<16>::set_cqe(first_row(), 1, true, 0, 0, 1);
+    UrmaQueueFixtureStorage<16>::set_cqe(6, 0, true, 0, 0, 0);
+    UrmaQueueFixtureStorage<16>::set_cqe(6, 1, true, 0, 0, 1);
     ChipTaskSlotState *releases[1]{};
     int32_t release_count = 0;
     const auto result = waits.poll_and_complete<false>(nullptr, scheduler.get(), releases, release_count, 1);
