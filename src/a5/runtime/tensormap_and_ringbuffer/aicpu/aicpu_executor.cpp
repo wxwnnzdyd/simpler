@@ -783,6 +783,7 @@ int32_t AicpuExecutor::run_orchestration(Runtime *runtime, int32_t thread_idx) {
             // Wire scheduler context to the newly created RuntimeContext before
             // releasing scheduler threads from runtime_init_ready_.
             sched_ctx_.bind_runtime(rt);
+            rt->scheduler.async_wait_list.merge_conditions = runtime->dev.merge_async_conditions;
         }
 
         runtime_init_ready_.store(true, std::memory_order_release);

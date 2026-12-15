@@ -85,8 +85,14 @@ inline bool CompletionCondition::covers(const CompletionCondition &other) const 
     case COMPLETION_TYPE_URMA_EVENT_HANDLE: {
         const uint32_t bb = static_cast<uint32_t>(addr);
         const uint32_t other_bb = static_cast<uint32_t>(other.addr);
-        return simpler::comm::async::urma::has_reached(expected_value, other.expected_value) &&
-               simpler::comm::async::urma::has_reached(bb, other_bb);
+        if (!simpler::comm::async::urma::has_reached(expected_value, other.expected_value) ||
+            !simpler::comm::async::urma::has_reached(bb, other_bb)) {
+            return false;
+        }
+        // Each additional CQE must advance at least one SQ basic block. If the
+        // deltas disagree, keep the pair separate so poll_row can reject the
+        // inconsistent target instead of folding it away.
+        return (expected_value - other.expected_value) <= (bb - other_bb);
     }
     case COMPLETION_TYPE_SDMA_EVENT_RECORD:
         return backend_cookie >= other.backend_cookie;
@@ -180,6 +186,10 @@ struct AsyncWaitList {
     // non-zero value means consumers are too slow or the ring is undersized.
     // Read by scheduler shutdown / l2 perf summary; not on the hot path.
     std::atomic<uint64_t> mpsc_skipped_count{0};
+
+    // Measure-only switch: false skips the append scan and stores every
+    // condition verbatim (baseline). Not part of the PR.
+    bool merge_conditions{true};
 
     void reset_for_reuse() {
         busy.store(0, std::memory_order_relaxed);
@@ -349,28 +359,31 @@ struct AsyncWaitList {
         incoming.counter_addr = nullptr;
         incoming.expected_value = expected_value;
 
-        for (int32_t i = 0; i < entry.condition_count; ++i) {
-            CompletionCondition &existing = entry.conditions[i];
-            if (!existing.same_group(incoming)) continue;
+        if (merge_conditions) {
+            for (int32_t i = 0; i < entry.condition_count; ++i) {
+                CompletionCondition &existing = entry.conditions[i];
+                if (!existing.same_group(incoming)) continue;
 
-            if (existing.covers(incoming)) {
-                // The existing target already covers this request. It needs
-                // no slot: when the existing condition retires, this request
-                // is known complete.
-                return true;
-            }
-            if (incoming.covers(existing)) {
-                if (!existing.satisfied) {
-                    // Fold the later target into the pending slot.
-                    existing.take_later_target(incoming);
+                if (existing.covers(incoming)) {
+                    // The existing target already covers this request. It needs
+                    // no slot: when the existing condition retires, this request
+                    // is known complete.
                     return true;
                 }
-                // The slot already retired. Do not resurrect it; keep
-                // scanning in case another slot for this resource is still
-                // pending, otherwise append a new one.
-                continue;
+                if (incoming.covers(existing)) {
+                    if (!existing.satisfied) {
+                        // Fold the later target into the pending slot.
+                        existing.take_later_target(incoming);
+                        return true;
+                    }
+                    // The slot already retired. Do not resurrect it; keep
+                    // scanning in case another slot for this resource is still
+                    // pending, otherwise append a new one.
+                    continue;
+                }
+                // Incomparable or inconsistent targets on the same resource:
+                // do not merge.
             }
-            // Incomparable watermarks on the same resource: do not merge.
         }
 
         if (entry.condition_count >= MAX_COMPLETIONS_PER_TASK) {
